@@ -16,11 +16,9 @@ char	*ft_strstr(char *str, char *to_find)
 {
 	int i;
 	int j;
-	int k;
 
 	i = 0;
 	j = 0;
-	k = 0;
 	if (to_find[0] == '\0')
 		return (str);
 	while (str[i] != '\0')

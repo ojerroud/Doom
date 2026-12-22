@@ -1,109 +1,182 @@
-/* ************************************************************************** */
-/*                                                                            */
-/*                                                        :::      ::::::::   */
-/*   draw.c                                             :+:      :+:    :+:   */
-/*                                                    +:+ +:+         +:+     */
-/*   By: ojerroud <ojerroud@student.42.fr>          +#+  +:+       +#+        */
-/*                                                +#+#+#+#+#+   +#+           */
-/*   Created: 2019/02/13 14:00:35 by ojerroud          #+#    #+#             */
-/*   Updated: 2019/02/25 13:22:49 by ojerroud         ###   ########.fr       */
-/*                                                                            */
-/* ************************************************************************** */
-
 #include "editor.h"
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
 
-void	img_paint(t_env *e, t_img *img)
+void		put_px(t_ed *e, int x, int y, int color)
 {
-	int	h;
-	int	w;
+	if (x >= 0 && x < WIN_W && y >= 0 && y < WIN_H)
+		e->fb[y * e->pitch + x] = color;
+}
 
-	if (img->name >= BUTTON1 && img->name < END)
+void		fill_rect(t_ed *e, int x, int y, int w, int h, int color)
+{
+	int	i;
+	int	j;
+
+	j = -1;
+	while (++j < h)
 	{
-		scale_texture_to_img(img, e);
+		i = -1;
+		while (++i < w)
+			put_px(e, x + i, y + j, color);
+	}
+}
+
+void		rect_outline(t_ed *e, int x, int y, int w, int h, int color)
+{
+	fill_rect(e, x, y, w, 1, color);
+	fill_rect(e, x, y + h - 1, w, 1, color);
+	fill_rect(e, x, y, 1, h, color);
+	fill_rect(e, x + w - 1, y, 1, h, color);
+}
+
+/*
+** Liang-Barsky clipping to the map area first: zoomed-in segments can
+** be thousands of pixels long.
+*/
+
+static int	clip(double p, double q, double *t0, double *t1)
+{
+	double	r;
+
+	if (fabs(p) < 1e-12)
+		return (q >= 0);
+	r = q / p;
+	if (p < 0)
+	{
+		if (r > *t1)
+			return (0);
+		if (r > *t0)
+			*t0 = r;
+	}
+	else
+	{
+		if (r < *t0)
+			return (0);
+		if (r < *t1)
+			*t1 = r;
+	}
+	return (1);
+}
+
+void		draw_line(t_ed *e, t_vec2 a, t_vec2 b, int color)
+{
+	double	t0;
+	double	t1;
+	double	dx;
+	double	dy;
+	int		steps;
+	int		i;
+
+	t0 = 0;
+	t1 = 1;
+	dx = b.x - a.x;
+	dy = b.y - a.y;
+	if (!clip(-dx, a.x, &t0, &t1) || !clip(dx, MAP_W - 1 - a.x, &t0, &t1)
+		|| !clip(-dy, a.y, &t0, &t1) || !clip(dy, MAP_H - 1 - a.y, &t0, &t1))
+		return ;
+	b.x = a.x + dx * t1;
+	b.y = a.y + dy * t1;
+	a.x += dx * t0;
+	a.y += dy * t0;
+	steps = (int)fmax(fabs(b.x - a.x), fabs(b.y - a.y)) + 1;
+	i = -1;
+	while (++i <= steps)
+		put_px(e, (int)lround(a.x + (b.x - a.x) * i / steps),
+			(int)lround(a.y + (b.y - a.y) * i / steps), color);
+}
+
+static int	blend(int dst, int src)
+{
+	return ((((dst >> 1) & 0x7F7F7F) + ((src >> 2) & 0x3F3F3F)
+		+ ((dst >> 2) & 0x3F3F3F)) & 0xFFFFFF);
+}
+
+static int	cmp_double(const void *a, const void *b)
+{
+	double	d;
+
+	d = *(const double *)a - *(const double *)b;
+	return (d < 0 ? -1 : d > 0);
+}
+
+/*
+** Even-odd scanline fill, blended over what is already drawn.
+*/
+
+void		fill_polygon(t_ed *e, const t_vec2 *pts, int n, int color)
+{
+	double	xs[MAX_DRAFT * 4];
+	int		count;
+	int		y;
+	int		i;
+	int		x;
+	t_vec2	a;
+	t_vec2	b;
+
+	y = -1;
+	while (++y < MAP_H)
+	{
+		count = 0;
+		i = -1;
+		while (++i < n && count < MAX_DRAFT * 4)
+		{
+			a = pts[i];
+			b = pts[(i + 1) % n];
+			if ((a.y > y + 0.5) != (b.y > y + 0.5))
+				xs[count++] = a.x + (y + 0.5 - a.y) * (b.x - a.x) / (b.y - a.y);
+		}
+		qsort(xs, count, sizeof(double), cmp_double);
+		i = 0;
+		while (i + 1 < count)
+		{
+			x = (int)fmax(0, ceil(xs[i] - 0.5)) - 1;
+			while (++x < MAP_W && x <= xs[i + 1] - 0.5)
+				e->fb[y * e->pitch + x] = blend(e->fb[y * e->pitch + x], color);
+			i += 2;
+		}
+	}
+}
+
+void		draw_thumb(t_ed *e, int tex, int x, int y)
+{
+	t_tex	*t;
+	int		i;
+	int		j;
+
+	if (tex < 0 || tex >= e->lvl.ntex)
+	{
+		fill_rect(e, x, y, THUMB, THUMB, 0x404040);
 		return ;
 	}
-	h = -1;
-	while (++h < img->height)
+	t = &e->tex[tex];
+	j = -1;
+	while (++j < THUMB)
 	{
-		w = -1;
-		while (++w < img->width)
-		{
-			if (img->name == MAIN)
-				img->data[h * img->width + w] = img->color;
-			// if (img->name == SQUARRE || img->name == SQUARRE2)
-			// 	scale_texture_to_img(img, e);
-			// if (img->name == SQUARRE2)
-			// 	img->data[h * img->width + w] = e->text[1].data[h * img->width + w];
-			// if (img->name >= BUTTON1 && img->name < END)
-				// img->data[h * img->width + w] = img->color;
-		}
+		i = -1;
+		while (++i < THUMB)
+			put_px(e, x + i, y + j,
+				t->px[(j * t->h / THUMB) * t->pitch + i * t->w / THUMB]);
 	}
-	// if (img->name == MAIN)
-	// 	put_grid(e);
+	rect_outline(e, x - 1, y - 1, THUMB + 2, THUMB + 2, 0x888888);
 }
 
-void	draw_shape(t_img	*img)
+void		add_text_color(t_ed *e, int x, int y, int color, const char *str)
 {
-	int	h;
-	int	w;
+	t_text	*t;
 
-	h = -1;
-	while (++h < img->height)
-	{
-		w = -1;
-		while (++w < img->width)
-		{
-			if (!h || h == img->height - 1 || !w || w == img->width - 1)
-				img->data[h * img->width + w] = 0xFF0000;
-		}
-	}
+	if (e->ntexts >= MAX_TEXTS)
+		return ;
+	t = &e->texts[e->ntexts++];
+	t->x = x;
+	t->y = y;
+	t->color = color;
+	strncpy(t->str, str, sizeof(t->str) - 1);
+	t->str[sizeof(t->str) - 1] = '\0';
 }
 
-void	create_mlx_img(t_env *e, t_img *img)
+void		add_text(t_ed *e, int x, int y, const char *str)
 {
-	img->img_ptr = mlx_new_image(e->mlx.mlx, img->width, img->height);
-	img->data = (int *)mlx_get_data_addr(img->img_ptr, &(img->bpp), &(img->size_l), &(img->endian));
-	img_paint(e, img);
-	// draw_shape(img);
-	mlx_put_image_to_window(e->mlx.mlx, e->mlx.win, img->img_ptr, img->pos.x, img->pos.y);
-}
-
-void	put_img_pos(t_env *e)
-{
-	t_img	*tmp;
-
-	tmp = e->mlx.img;
-	mlx_clear_window(e->mlx.mlx, e->mlx.win);
-	while (tmp)
-	{
-		if (tmp->name >= MAIN && tmp->name < END)
-			create_mlx_img(e, tmp);
-		tmp = tmp->next;
-	}
-}
-
-void	create_imgs(t_env *e)
-{
-	e->mlx.img = NULL;
-	
-	create_list_img(&e->mlx.img, MAIN, 2 * WIDTH / 3 - SPACING, HEIGHT - SPACING);
-	create_list_img(&e->mlx.img, BUTTON1, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	create_list_img(&e->mlx.img, BUTTON2, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	create_list_img(&e->mlx.img, BUTTON3, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	create_list_img(&e->mlx.img, BUTTON4, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	create_list_img(&e->mlx.img, BUTTON5, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	create_list_img(&e->mlx.img, BUTTON6, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	// create_list_img(&e->mlx.img, BUTTON7, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	// create_list_img(&e->mlx.img, BUTTON8, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	// create_list_img(&e->mlx.img, BUTTON9, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	// create_list_img(&e->mlx.img, BUTTON10, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	// create_list_img(&e->mlx.img, BUTTON11, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	// create_list_img(&e->mlx.img, BUTTON12, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	// create_list_img(&e->mlx.img, BUTTON13, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	// create_list_img(&e->mlx.img, BUTTON14, BUTTON_W - SPACING, BUTTON_H - SPACING);
-	// create_list_img(&e->mlx.img, SQUARRE, 64, 64);
-	// create_list_img(&e->mlx.img, SQUARRE2, 64, 64);
-	init_xy(e->mlx.img, e);
-	put_img_pos(e);
-	// print_list(e->mlx.img);
+	add_text_color(e, x, y, 0xDDDDDD, str);
 }

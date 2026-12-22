@@ -1,0 +1,11 @@
+obj/src/
+obj/common/
+tools/mkdemo
+minilibx-linux/obj/
+minilibx-linux/*.a
+minilibx-linux/Makefile.gen
+minilibx-linux/test/Makefile.gen
+minilibx-linux/test/mlx-test
+obj/editor/
+doom-nukem-editor
+minilibx-linux/.github/

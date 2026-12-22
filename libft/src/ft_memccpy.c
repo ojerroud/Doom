@@ -30,7 +30,7 @@ void	*ft_memccpy(void *dst, const void *src, int c, unsigned int n)
 		if (cast_src[i] == charactere)
 		{
 			cast_dst[i] = cast_src[i];
-			return (&dst[i + 1]);
+			return (&cast_dst[i + 1]);
 		}
 		cast_dst[i] = cast_src[i];
 		i++;

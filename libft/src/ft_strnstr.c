@@ -16,11 +16,9 @@ char	*ft_strnstr(char *str, char *to_find, unsigned int len)
 {
 	unsigned int	i;
 	unsigned int	j;
-	unsigned int	k;
 
 	i = 0;
 	j = 0;
-	k = 0;
 	if (to_find[0] == '\0')
 		return (str);
 	while (str[i] != '\0' && (i + j) < len)
